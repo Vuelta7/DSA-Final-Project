@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Register</title>
+    <link rel="stylesheet" href="site.css" />
+    <link rel="shortcut icon" href="images/icon.png" type="image/x-icon" />
+    <script src="auth.js" defer></script>
+  </head>
+  <body class="auth-page">
+    <main>
+      <form
+        data-auth-form="register"
+      >
+        <p data-auth-message role="status" hidden></p>
+        <img
+          src="images/icon.png"
+          alt="Site icon"
+        />
+
+        <label for="name">Name</label>
+        <input
+          type="text"
+          id="name"
+          name="name"
+          autocomplete="name"
+          required
+        />
+
+        <label for="phone">Number:</label>
+        <input
+          type="tel"
+          id="phone"
+          name="phone"
+          autocomplete="tel"
+          required
+        />
+
+        <label for="email">Gmail:</label>
+        <input
+          type="email"
+          id="email"
+          name="email"
+          autocomplete="email"
+          required
+        />
+
+        <label for="password">Password:</label>
+        <input
+          type="password"
+          id="password"
+          name="password"
+          minlength="8"
+          maxlength="72"
+          autocomplete="new-password"
+          required
+        />
+
+        <button
+          type="submit"
+        >
+          Submit
+        </button>
+
+        <p>
+          Already have an account?
+          <a href="login.html">Login.</a>
+        </p>
+      </form>
+    </main>
+  </body>
+</html>
