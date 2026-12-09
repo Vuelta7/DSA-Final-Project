@@ -6,7 +6,7 @@
     <title>Book a Football Field</title>
     <link rel="stylesheet" href="site.css" />
     <link rel="shortcut icon" href="images/icon.png" type="image/x-icon" />
-    <script src="auth.js" defer></script>
+    <script type="module" src="auth.js"></script>
   </head>
   <body class="booking-dashboard">
     <div>
@@ -86,7 +86,7 @@
         <section id="booking-details">
           <p>Plan your game</p>
           <h2>What time works for you?</h2>
-          <p>Choose a field, date, and duration to reserve a time for your game.</p>
+          <p>Choose a field, date, and duration. Start times are available every 30 minutes.</p>
           <form id="booking-form">
             <label for="field">
               Field
@@ -102,7 +102,7 @@
             </label>
             <label for="booking-time">
               Preferred time
-              <input type="time" id="booking-time" name="time" required />
+              <input type="time" id="booking-time" name="time" step="1800" required />
             </label>
             <label for="duration">
               Play time
@@ -114,7 +114,7 @@
             <button type="submit">Book this field</button>
           </form>
           <p id="booking-message" role="status" aria-live="polite" hidden></p>
-          <p>Bookings are saved to your account and checked against existing reservations.</p>
+          <p>Bookings are saved to your account and checked against occupied half-hour slots.</p>
         </section>
 
         <section id="my-bookings">
@@ -130,212 +130,6 @@
         </section>
       </main>
     </div>
-    <script>
-      (() => {
-        const bookingForm = document.getElementById("booking-form");
-        const fieldSelect = document.getElementById("field");
-        const dateInput = document.getElementById("booking-date");
-        const timeInput = document.getElementById("booking-time");
-        const durationSelect = document.getElementById("duration");
-        const message = document.getElementById("booking-message");
-        const bookingsList = document.getElementById("bookings-list");
-        let bookings = [];
-        let csrfToken = "";
-        let isLoading = true;
-        let bookingsReady = Promise.resolve(false);
-
-        const showMessage = (text, isError = false) => {
-          message.textContent = text;
-          message.className = isError
-            ? "booking-message-error"
-            : "booking-message-success";
-          message.hidden = false;
-        };
-
-        const requestBookings = async (payload) => {
-          const options = {
-            credentials: "same-origin",
-            cache: "no-store",
-          };
-          if (payload) {
-            options.method = "POST";
-            options.headers = {
-              "Content-Type": "application/json",
-              "X-CSRF-Token": csrfToken,
-            };
-            options.body = JSON.stringify(payload);
-          }
-
-          const response = await fetch("/api/bookings", options);
-          const result = await response.json();
-          if (!response.ok) {
-            if (response.status === 403) csrfToken = "";
-            throw new Error(result.message || "The booking request could not be completed.");
-          }
-          if (result.csrfToken) csrfToken = result.csrfToken;
-          return result;
-        };
-
-        const formatDate = (date) =>
-          new Intl.DateTimeFormat(undefined, {
-            dateStyle: "medium",
-          }).format(new Date(`${date}T00:00:00`));
-
-        const formatTime = (time) => {
-          const [hours, minutes] = time.split(":").map(Number);
-          const date = new Date();
-          date.setHours(hours, minutes, 0, 0);
-          return new Intl.DateTimeFormat(undefined, {
-            hour: "numeric",
-            minute: "2-digit",
-          }).format(date);
-        };
-
-        const renderBookings = () => {
-          bookingsList.replaceChildren();
-
-          if (isLoading) {
-            const loadingState = document.createElement("p");
-            loadingState.className = "booking-empty-state";
-            loadingState.textContent = "Loading your bookings...";
-            bookingsList.append(loadingState);
-            return;
-          }
-
-          if (bookings.length === 0) {
-            const emptyState = document.createElement("p");
-            emptyState.className = "booking-empty-state";
-            emptyState.textContent = "You don't have any bookings yet. Choose a field to get started.";
-            bookingsList.append(emptyState);
-            return;
-          }
-
-          const orderedBookings = [...bookings].sort((a, b) =>
-            `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`),
-          );
-
-          orderedBookings.forEach((booking) => {
-            const card = document.createElement("article");
-            card.className = "booking-card";
-
-            const details = document.createElement("div");
-            details.className = "booking-card-details";
-
-            const title = document.createElement("strong");
-            title.textContent =
-              booking.field === "field-a" ? "Field A" : "Field B";
-
-            const schedule = document.createElement("span");
-            schedule.className = "booking-card-schedule";
-            schedule.textContent = `${formatDate(booking.date)} · ${formatTime(booking.time)} · ${booking.duration} ${booking.duration === 1 ? "hour" : "hours"}`;
-
-            const status = document.createElement("span");
-            status.className = "booking-card-status";
-            status.textContent = "Confirmed";
-
-            const cancelButton = document.createElement("button");
-            cancelButton.type = "button";
-            cancelButton.textContent = "Cancel booking";
-            cancelButton.addEventListener("click", async () => {
-              cancelButton.disabled = true;
-              try {
-                const result = await requestBookings({
-                  action: "cancel",
-                  id: booking.id,
-                });
-                bookings = bookings.filter((item) => item.id !== booking.id);
-                renderBookings();
-                showMessage(result.message);
-              } catch (error) {
-                console.error("Could not cancel the field booking.", error);
-                showMessage(error.message || "The booking could not be cancelled.", true);
-                cancelButton.disabled = false;
-              }
-            });
-
-            details.append(title, schedule, status);
-            card.append(details, cancelButton);
-            bookingsList.append(card);
-          });
-        };
-
-        const today = new Date();
-        const todayString = [
-          today.getFullYear(),
-          String(today.getMonth() + 1).padStart(2, "0"),
-          String(today.getDate()).padStart(2, "0"),
-        ].join("-");
-        dateInput.min = todayString;
-
-        document.querySelectorAll("[data-select-field]").forEach((link) => {
-          link.addEventListener("click", () => {
-            fieldSelect.value = link.dataset.selectField;
-          });
-        });
-
-        bookingForm.addEventListener("submit", async (event) => {
-          event.preventDefault();
-          if (!bookingForm.reportValidity()) return;
-
-          const field = fieldSelect.value;
-          const date = dateInput.value;
-          const time = timeInput.value;
-          const duration = Number(durationSelect.value);
-          if (!(await bookingsReady)) {
-            showMessage("Your bookings could not be verified. Refresh the page and try again.", true);
-            return;
-          }
-          const selectedStart = new Date(`${date}T${time}:00`).getTime();
-          const now = Date.now();
-
-          if (selectedStart <= now) {
-            showMessage("Choose a future date and time for your booking.", true);
-            return;
-          }
-
-          const submitButton = bookingForm.querySelector('button[type="submit"]');
-          submitButton.disabled = true;
-          try {
-            const result = await requestBookings({
-              action: "create",
-              field,
-              date,
-              time,
-              duration,
-            });
-            bookings = [...bookings, result.booking];
-            renderBookings();
-            showMessage(result.message);
-            bookingForm.reset();
-            dateInput.min = todayString;
-            document.getElementById("my-bookings").scrollIntoView({
-              behavior: "smooth",
-              block: "start",
-            });
-          } catch (error) {
-            console.error("Could not create the field booking.", error);
-            showMessage(error.message || "Your booking could not be saved.", true);
-          } finally {
-            submitButton.disabled = false;
-          }
-        });
-
-        renderBookings();
-        bookingsReady = requestBookings()
-          .then((result) => {
-            bookings = result.bookings;
-            isLoading = false;
-            renderBookings();
-            return true;
-          })
-          .catch((error) => {
-            isLoading = false;
-            renderBookings();
-            console.error("Could not load account bookings.", error);
-            showMessage(error.message || "Your bookings could not be loaded.", true);
-            return false;
-          });
-      })();
-    </script>
+    <script type="module" src="dashboard.js"></script>
   </body>
 </html>

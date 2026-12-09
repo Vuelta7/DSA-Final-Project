@@ -1,10 +1,23 @@
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import {
+  doc,
+  serverTimestamp,
+  setDoc,
+} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import { auth, db, emailForUsername } from "./firebase.js";
+import { ensureFirebaseConfigured } from "./firebase-config.js";
+
 const authForm = document.querySelector("[data-auth-form]");
 const messageElement = document.querySelector("[data-auth-message]");
 const logoutButton = document.querySelector("[data-logout]");
 const dashboardName = document.querySelector("[data-user-name]");
-
-let csrfToken = "";
-let authReady = Promise.resolve(false);
+let authRequestPending = false;
 
 const showMessage = (message, isError = false) => {
   if (!messageElement) return;
@@ -14,60 +27,37 @@ const showMessage = (message, isError = false) => {
   messageElement.hidden = false;
 };
 
-const requestAuth = async (payload) => {
-  const response = await fetch("/api/auth", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-    },
-    body: JSON.stringify(payload),
+const authErrorMessage = (error) => {
+  switch (error.code) {
+    case "auth/email-already-in-use":
+      return "That username is already registered.";
+    case "auth/invalid-credential":
+    case "auth/user-not-found":
+    case "auth/wrong-password":
+      return "The username or password is incorrect.";
+    case "auth/weak-password":
+      return "Choose a password with at least 6 characters.";
+    case "auth/operation-not-allowed":
+      return "Enable Email/Password sign-in in Firebase Authentication.";
+    default:
+      return error.message || "Authentication could not be completed.";
+  }
+};
+
+try {
+  ensureFirebaseConfigured();
+  onAuthStateChanged(auth, (user) => {
+    if (authRequestPending) return;
+    if (dashboardName && !user) {
+      window.location.replace("login.html");
+    } else if (authForm && user) {
+      window.location.replace("dashboard.html");
+    }
   });
-
-  const result = await response.json();
-  if (!response.ok) {
-    if (response.status === 403) {
-      csrfToken = "";
-    }
-    throw new Error(result.message || "The request could not be completed.");
-  }
-  return result;
-};
-
-const initializeAuth = async () => {
-  try {
-    const response = await fetch("/api/auth", {
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.message || "Could not connect to the authentication service.");
-    }
-
-    csrfToken = result.csrfToken;
-
-    if (dashboardName) {
-      if (!result.authenticated) {
-        window.location.replace("/login.html");
-        return false;
-      }
-      dashboardName.textContent = result.user.name;
-    } else if (authForm && result.authenticated) {
-      window.location.replace("/dashboard.html");
-      return false;
-    }
-    return true;
-  } catch (error) {
-    if (authForm) {
-      showMessage(error.message || "Could not connect to the authentication service.", true);
-    } else {
-      console.error("Could not verify the current user session.", error);
-    }
-    return false;
-  }
-};
+} catch (error) {
+  if (authForm) showMessage(error.message, true);
+  else console.error("Could not initialize authentication.", error);
+}
 
 authForm?.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -75,26 +65,58 @@ authForm?.addEventListener("submit", async (event) => {
 
   const submitButton = authForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
+  authRequestPending = true;
   try {
-    if (!(await authReady) || !csrfToken) {
-      throw new Error("Could not connect to the authentication service. Refresh and try again.");
-    }
-
+    ensureFirebaseConfigured();
     const formData = new FormData(authForm);
-    const payload = Object.fromEntries(formData.entries());
-    payload.action = authForm.dataset.authForm;
-    const result = await requestAuth(payload);
+    const username = String(formData.get("username") || "").trim();
+    const password = String(formData.get("password") || "");
+    const phone = String(formData.get("phone") || "").trim();
+    const normalizedUsername = username.toLowerCase();
 
-    if (payload.action === "login") {
-      window.location.assign("/dashboard.html");
-      return;
+    if (!/^[a-zA-Z0-9_-]{3,20}$/.test(username)) {
+      throw new Error("Username must be 3–20 letters, numbers, underscores, or hyphens.");
+    }
+    if (authForm.dataset.authForm === "register" && (phone.length < 6 || phone.length > 32)) {
+      throw new Error("Enter a phone number between 6 and 32 characters.");
     }
 
-    authForm.reset();
-    showMessage(result.message);
+    const email = emailForUsername(normalizedUsername);
+    if (authForm.dataset.authForm === "register") {
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      try {
+        await setDoc(doc(db, "users", credential.user.uid), {
+          username,
+          phone,
+          currencyPoints: 0,
+          heatmap: { hints: 0 },
+          rankpoints: 0,
+          selectedColor: "2196f3",
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        try {
+          await deleteUser(credential.user);
+        } catch (cleanupError) {
+          console.error("Could not remove the incomplete authentication account.", cleanupError);
+          try {
+            await signOut(auth);
+          } catch (signOutError) {
+            console.error("Could not sign out after profile creation failed.", signOutError);
+          }
+        }
+        throw error;
+      }
+    } else {
+      await signInWithEmailAndPassword(auth, email, password);
+    }
+
+    window.location.assign("dashboard.html");
   } catch (error) {
-    showMessage(error.message || "The request could not be completed.", true);
+    console.error("Authentication request failed.", error);
+    showMessage(authErrorMessage(error), true);
   } finally {
+    authRequestPending = false;
     submitButton.disabled = false;
   }
 });
@@ -102,17 +124,11 @@ authForm?.addEventListener("submit", async (event) => {
 logoutButton?.addEventListener("click", async () => {
   logoutButton.disabled = true;
   try {
-    if (!(await authReady) || !csrfToken) {
-      throw new Error("Could not verify your session. Refresh and try again.");
-    }
-
-    await requestAuth({ action: "logout" });
-    window.location.replace("/login.html");
+    await signOut(auth);
+    window.location.replace("login.html");
   } catch (error) {
-    logoutButton.disabled = false;
     console.error("Could not log out.", error);
     window.alert(error.message || "Could not log out. Please try again.");
+    logoutButton.disabled = false;
   }
 });
-
-authReady = initializeAuth();

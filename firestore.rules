@@ -1,0 +1,175 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function bookingPath(bookingId) {
+      return /databases/$(database)/documents/bookings/$(bookingId);
+    }
+
+    function slotPath(field, date, minute) {
+      return /databases/$(database)/documents/bookingSlots/$(field)/dates/$(date)/slots/$(minute);
+    }
+
+    function validSlotForBooking(data, bookingId, index) {
+      let slotId = data.slotIds[index];
+      let slotMinute = int(slotId);
+      let path = slotPath(data.field, data.date, slotId);
+      return slotId.matches('^(0|[1-9][0-9]{0,3})$')
+        && slotMinute == data.startMinute + index * 30
+        && existsAfter(path)
+        && getAfter(path).data.bookingId == bookingId;
+    }
+
+    function bookingSlotsAreValid(data, bookingId) {
+      return validSlotForBooking(data, bookingId, 0)
+        && validSlotForBooking(data, bookingId, 1)
+        && (
+          data.duration == 1
+          || (
+            validSlotForBooking(data, bookingId, 2)
+            && validSlotForBooking(data, bookingId, 3)
+          )
+        );
+    }
+
+    function validBookingCreate(bookingId) {
+      let data = request.resource.data;
+      return signedIn()
+        && data.keys().hasOnly([
+          'userId',
+          'field',
+          'date',
+          'startMinute',
+          'duration',
+          'slotIds',
+          'createdAt'
+        ])
+        && data.keys().hasAll([
+          'userId',
+          'field',
+          'date',
+          'startMinute',
+          'duration',
+          'slotIds',
+          'createdAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.field in ['field-a', 'field-b']
+        && data.date is string
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.startMinute is int
+        && data.startMinute >= 0
+        && data.startMinute <= 1410
+        && data.startMinute % 30 == 0
+        && data.duration in [1, 2]
+        && data.startMinute + data.duration * 60 <= 1440
+        && data.slotIds is list
+        && data.slotIds.size() == data.duration * 2
+        && data.createdAt == request.time
+        && bookingSlotsAreValid(data, bookingId);
+    }
+
+    function bookingSlotsAreDeleted(data) {
+      return !existsAfter(slotPath(data.field, data.date, data.slotIds[0]))
+        && !existsAfter(slotPath(data.field, data.date, data.slotIds[1]))
+        && (
+          data.duration == 1
+          || (
+            !existsAfter(slotPath(data.field, data.date, data.slotIds[2]))
+            && !existsAfter(slotPath(data.field, data.date, data.slotIds[3]))
+          )
+        );
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'username',
+          'phone',
+          'currencyPoints',
+          'heatmap',
+          'rankpoints',
+          'selectedColor',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'username',
+          'phone',
+          'currencyPoints',
+          'heatmap',
+          'rankpoints',
+          'selectedColor',
+          'createdAt'
+        ])
+        && request.resource.data.username is string
+        && request.resource.data.username.matches('^[a-zA-Z0-9_-]{3,20}$')
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 6
+        && request.resource.data.phone.size() <= 32
+        && request.resource.data.currencyPoints == 0
+        && request.resource.data.heatmap == { 'hints': 0 }
+        && request.resource.data.rankpoints == 0
+        && request.resource.data.selectedColor == '2196f3'
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['currencyPoints', 'heatmap', 'rankpoints', 'selectedColor'])
+        && request.resource.data.currencyPoints is int
+        && request.resource.data.currencyPoints >= 0
+        && request.resource.data.heatmap is map
+        && request.resource.data.heatmap.keys().hasOnly(['hints'])
+        && request.resource.data.heatmap.hints is int
+        && request.resource.data.heatmap.hints >= 0
+        && request.resource.data.rankpoints is int
+        && request.resource.data.rankpoints >= 0
+        && request.resource.data.selectedColor is string
+        && request.resource.data.selectedColor.matches('^[0-9a-fA-F]{6}$');
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /bookings/{bookingId} {
+      allow get, list: if signedIn()
+        && resource.data.userId == request.auth.uid;
+      allow create: if validBookingCreate(bookingId);
+      allow delete: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && bookingSlotsAreDeleted(resource.data);
+      allow update: if false;
+    }
+
+    match /bookingSlots/{field}/dates/{date}/slots/{minute} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && field in ['field-a', 'field-b']
+        && date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && minute.matches('^(0|[1-9][0-9]{0,3})$')
+        && int(minute) >= 0
+        && int(minute) <= 1410
+        && int(minute) % 30 == 0
+        && request.resource.data.keys().hasOnly(['bookingId'])
+        && request.resource.data.keys().hasAll(['bookingId'])
+        && existsAfter(bookingPath(request.resource.data.bookingId))
+        && getAfter(bookingPath(request.resource.data.bookingId)).data.userId
+          == request.auth.uid
+        && getAfter(bookingPath(request.resource.data.bookingId)).data.field
+          == field
+        && getAfter(bookingPath(request.resource.data.bookingId)).data.date
+          == date
+        && getAfter(bookingPath(request.resource.data.bookingId)).data.slotIds
+          .hasAny([minute]);
+      allow delete: if signedIn()
+        && exists(bookingPath(resource.data.bookingId))
+        && get(bookingPath(resource.data.bookingId)).data.userId
+          == request.auth.uid
+        && !existsAfter(bookingPath(resource.data.bookingId));
+      allow update: if false;
+    }
+  }
+}

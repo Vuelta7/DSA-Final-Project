@@ -1,0 +1,6 @@
+.firebase/
+firebase-debug.log
+firestore-debug.log
+node_modules
+/backend/data/users.txt
+/backend/data/bookings.txt
